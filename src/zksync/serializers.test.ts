@@ -184,7 +184,12 @@ test('without from', () => {
 test('signed with customSignature', async () => {
   const signed = await signTransaction({
     privateKey: accounts[0].privateKey,
-    transaction: { ...baseEip712, from: accounts[0].address, customSignature: undefined, gas: 158774n },
+    transaction: {
+      ...baseEip712,
+      from: accounts[0].address,
+      customSignature: undefined,
+      gas: 158774n,
+    },
     serializer: serializeTransaction,
   })
 
