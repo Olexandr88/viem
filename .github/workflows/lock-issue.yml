@@ -4,10 +4,14 @@ on:
   schedule:
     - cron: '0 0 * * *'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lock-issue:
     if: ${{ github.repository_owner == 'wevm' }}
-    uses: wevm/actions/.github/workflows/lock-issue.yml@main
+    uses: wevm/actions/.github/workflows/lock-issue.yml@e0e99cfdac7c74eadc3ee7281015c0bf0496d6ac
     permissions:
       contents: read
       issues: write

@@ -54,6 +54,8 @@ export class ProviderRpcError extends Error {
   code: number
   details: string
 
+  override name = 'ProviderRpcError'
+
   constructor(code: number, message: string) {
     super(message)
     this.code = code
@@ -181,7 +183,7 @@ export type WalletGetAssetsParameters = {
   assetFilter?:
     | {
         [chainId: Hex]: readonly {
-          address: Address
+          address: Address | 'native'
           type: 'native' | 'erc20' | 'erc721' | (string & {})
         }[]
       }
@@ -992,6 +994,17 @@ export type PublicRpcSchema = [
     ReturnType: Proof
   },
   /**
+   * @description Returns the raw, serialized transaction specified by hash
+   * @example
+   * provider.request({ method: 'eth_getRawTransactionByHash', params: ['0x...'] })
+   * // => '0x...'
+   */
+  {
+    Method: 'eth_getRawTransactionByHash'
+    Parameters: [hash: Hash]
+    ReturnType: Hex | null
+  },
+  /**
    * @description Returns the value from a storage position at an address
    * @link https://eips.ethereum.org/EIPS/eip-1474
    * @example
@@ -1006,6 +1019,21 @@ export type PublicRpcSchema = [
       block: BlockNumber | BlockTag | BlockIdentifier,
     ]
     ReturnType: Hex
+  },
+  /**
+   * @description Returns values from multiple storage positions for multiple addresses
+   * @link https://github.com/ethereum/execution-apis/issues/752
+   * @example
+   * provider.request({ method: 'eth_getStorageValues', params: [{ '0x...': ['0x...'] }, 'latest'] })
+   * // => { '0x...': ['0x...'] }
+   */
+  {
+    Method: 'eth_getStorageValues'
+    Parameters: [
+      requests: Record<Address, readonly Hex[]>,
+      block: BlockNumber | BlockTag | BlockIdentifier,
+    ]
+    ReturnType: Record<Address, readonly Hex[]>
   },
   /**
    * @description Returns information about a transaction specified by block hash and transaction index
@@ -1255,6 +1283,11 @@ export type PublicRpcSchema = [
           | undefined
         logs?: readonly Log[] | undefined
         gasUsed: Hex
+        /**
+         * Gas used by the call as measured by the node before gas refunds are
+         * applied. Only reported by nodes that support it.
+         */
+        maxUsedGas?: Hex | undefined
         returnData: Hex
         status: Hex
       }[]
@@ -1276,6 +1309,19 @@ export type PublicRpcSchema = [
 
 export type TestRpcSchema<mode extends string> = [
   /**
+   * @description Increases the balance of an account. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_addBalance`
+    Parameters: [
+      /** The address of the target account. */
+      address: Address,
+      /** Amount (in wei) to add. */
+      value: Quantity,
+    ]
+    ReturnType: void
+  },
+  /**
    * @description Add information about compiled contracts
    * @link https://hardhat.org/hardhat-network/docs/reference#hardhat_addcompilationresult
    */
@@ -1283,6 +1329,40 @@ export type TestRpcSchema<mode extends string> = [
     Method: `${mode}_addCompilationResult`
     Parameters: any[]
     ReturnType: any
+  },
+  /**
+   * @description Enables or disables impersonation of every account. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_autoImpersonateAccount`
+    Parameters: [
+      /** Whether to impersonate every account. */
+      enabled: boolean,
+    ]
+    ReturnType: void
+  },
+  /**
+   * @description Sets the ERC-20 token balance of an account. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_dealERC20`
+    Parameters: [
+      /** The address of the target account. */
+      address: Address,
+      /** The address of the ERC-20 token. */
+      token: Address,
+      /** Token balance to set. */
+      balance: Quantity,
+    ]
+    ReturnType: void
+  },
+  /**
+   * @description Removes all transactions from the mempool. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_dropAllTransactions`
+    Parameters?: undefined
+    ReturnType: void
   },
   /**
    * @description Remove a transaction from the mempool
@@ -1328,12 +1408,43 @@ export type TestRpcSchema<mode extends string> = [
     ReturnType: boolean
   },
   /**
+   * @description Returns the fixed mining interval in whole seconds, or null unless the node mines only on an interval.
+   */
+  {
+    Method: `${mode}_getIntervalMining`
+    Parameters?: undefined
+    ReturnType: number | null
+  },
+  /**
    * @description Adds state previously dumped with `dumpState` to the current chain.
    */
   {
     Method: `${mode}_loadState`
     Parameters?: [Hex] | undefined
     ReturnType: void
+  },
+  /**
+   * @description Returns metadata about the node, including its instance identifier and forked network. Anvil also returns client build details and `snapshots`.
+   * @link https://hardhat.org/hardhat-network/docs/reference#hardhat_metadata
+   */
+  {
+    Method: `${mode}_metadata`
+    Parameters?: undefined
+    ReturnType: {
+      chainId: number
+      clientVersion: string
+      forkedNetwork?:
+        | {
+            chainId: number
+            forkBlockHash: Hash
+            forkBlockNumber: number
+          }
+        | null
+        | undefined
+      instanceId: Hash
+      latestBlockHash: Hash
+      latestBlockNumber: number
+    }
   },
   /**
    * @description Advance the block number of the network by a certain number of blocks
@@ -1350,12 +1461,50 @@ export type TestRpcSchema<mode extends string> = [
     ReturnType: void
   },
   /**
+   * @description Removes all transactions sent by an account from the mempool. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_removePoolTransactions`
+    Parameters: [
+      /** The address whose transactions to remove. */
+      address: Address,
+    ]
+    ReturnType: void
+  },
+  /**
+   * @description Replaces the latest blocks with new blocks containing the given transactions. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_reorg`
+    Parameters: [
+      /** Number of blocks to replace. */
+      depth: number,
+      /** Pairs of a transaction and the index of the replacement block to include it in. */
+      transactions: readonly (readonly [
+        transaction: Hex | TransactionRequest,
+        block: number,
+      ])[],
+    ]
+    ReturnType: void
+  },
+  /**
    * @description Resets the fork.
    * @link https://hardhat.org/hardhat-network/docs/reference#hardhat_reset
    */
   {
     Method: `${mode}_reset`
     Parameters: any[]
+    ReturnType: void
+  },
+  /**
+   * @description Removes blocks from the head of the chain. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_rollback`
+    Parameters: [
+      /** The number of blocks to remove. Defaults to `1`. */
+      depth?: Quantity | undefined,
+    ]
     ReturnType: void
   },
   /**
@@ -1369,6 +1518,17 @@ export type TestRpcSchema<mode extends string> = [
       address: Address,
       /** Amount to send in wei. */
       balance: Quantity,
+    ]
+    ReturnType: void
+  },
+  /**
+   * @description Sets the chain ID of the node. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_setChainId`
+    Parameters: [
+      /** The chain ID. */
+      chainId: Quantity,
     ]
     ReturnType: void
   },
@@ -1395,6 +1555,23 @@ export type TestRpcSchema<mode extends string> = [
     Parameters: [
       /** The address to set as the coinbase address. */
       address: Address,
+    ]
+    ReturnType: void
+  },
+  /**
+   * @description Sets the ERC-20 allowance an owner grants to a spender. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_setERC20Allowance`
+    Parameters: [
+      /** The address of the token owner. */
+      owner: Address,
+      /** The address of the spender. */
+      spender: Address,
+      /** The address of the ERC-20 token. */
+      token: Address,
+      /** Allowance to set. */
+      allowance: Quantity,
     ]
     ReturnType: void
   },
@@ -1462,6 +1639,18 @@ export type TestRpcSchema<mode extends string> = [
       value: Quantity,
     ]
     ReturnType: void
+  },
+  /**
+   * @description Sets the node's clock to the given timestamp (in seconds). Following blocks continue from it. Only supported by Anvil.
+   */
+  {
+    Method: `${mode}_setTime`
+    Parameters: [
+      /** The timestamp (in seconds). */
+      timestamp: Quantity,
+    ]
+    /** The number of seconds the clock moved forward (`0` when moved back). */
+    ReturnType: number
   },
   /**
    * @description Use this method to stop impersonating an account after having previously used impersonateAccount.

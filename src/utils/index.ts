@@ -14,9 +14,15 @@ export {
   parseAccount,
 } from '../accounts/utils/parseAccount.js'
 export {
+  InvalidPublicKeyError,
+  type InvalidPublicKeyErrorType,
   type PublicKeyToAddressErrorType,
   publicKeyToAddress,
 } from '../accounts/utils/publicKeyToAddress.js'
+export {
+  InvalidSValueError,
+  type InvalidSValueErrorType,
+} from '../errors/transaction.js'
 export {
   type DecodeAbiParametersErrorType,
   type DecodeAbiParametersReturnType,
@@ -171,6 +177,12 @@ export {
   type ExtractChainReturnType,
   extractChain,
 } from './chain/extractChain.js'
+export {
+  type FilterChainsErrorType,
+  type FilterChainsParameters,
+  type FilterChainsReturnType,
+  filterChains,
+} from './chain/filterChains.js'
 export {
   type GetChainContractAddressErrorType,
   getChainContractAddress,

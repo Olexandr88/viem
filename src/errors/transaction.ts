@@ -42,6 +42,27 @@ export class FeeConflictError extends BaseError {
   }
 }
 
+export type FeePayerNonceMismatchErrorType = FeePayerNonceMismatchError & {
+  name: 'FeePayerNonceMismatchError'
+}
+export class FeePayerNonceMismatchError extends BaseError {
+  constructor({
+    filledNonce,
+    requestedNonce,
+  }: {
+    filledNonce: number | undefined
+    requestedNonce: number
+  }) {
+    super('The filled transaction nonce does not match the requested nonce.', {
+      metaMessages: [
+        `Requested Nonce: ${requestedNonce}`,
+        `Filled Nonce: ${filledNonce}`,
+      ],
+      name: 'FeePayerNonceMismatchError',
+    })
+  }
+}
+
 export type InvalidLegacyVErrorType = InvalidLegacyVError & {
   name: 'InvalidLegacyVError'
 }
@@ -50,6 +71,30 @@ export class InvalidLegacyVError extends BaseError {
     super(`Invalid \`v\` value "${v}". Expected 27 or 28.`, {
       name: 'InvalidLegacyVError',
     })
+  }
+}
+
+export type InvalidYParityErrorType = InvalidYParityError & {
+  name: 'InvalidYParityError'
+}
+export class InvalidYParityError extends BaseError {
+  constructor({ yParity }: { yParity: bigint }) {
+    super(`Invalid \`yParity\` value "${yParity}". Expected 0 or 1.`, {
+      name: 'InvalidYParityError',
+    })
+  }
+}
+
+export type InvalidSValueErrorType = InvalidSValueError & {
+  name: 'InvalidSValueError'
+}
+/** Thrown when a signature `s` is above `secp256k1n / 2`, which EIP-2 forbids for transactions and EIP-7702 for authorizations. */
+export class InvalidSValueError extends BaseError {
+  constructor({ s }: { s: bigint }) {
+    super(
+      `Invalid \`s\` value "${s}". Expected a value of at most secp256k1n / 2.`,
+      { name: 'InvalidSValueError' },
+    )
   }
 }
 
@@ -88,7 +133,7 @@ export class InvalidSerializedTransactionTypeError extends BaseError {
 
   constructor({ serializedType }: { serializedType: Hex }) {
     super(`Serialized transaction type "${serializedType}" is invalid.`, {
-      name: 'InvalidSerializedTransactionType',
+      name: 'InvalidSerializedTransactionTypeError',
     })
 
     this.serializedType = serializedType

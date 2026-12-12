@@ -2,11 +2,15 @@
 
 Instantiates an Account from a WebAuthn credential (passkey).
 
+Pass the owner to [`Account.fromConfig`](/tempo/accounts/account.fromConfig) to create a
+configurable account, the default account type on Tempo. See
+[Sign In with a Passkey](/tempo/guides/accounts/passkeys) for the full flow.
+
 ## Usage
 
 ### Creating Credentials
 
-Create a credential with `WebAuthnP256.createCredential` and then instantiate a Viem Account with `Account.fromWebAuthnP256`.
+Create a credential with `WebAuthnP256.createCredential`, instantiate the owner with `Account.fromWebAuthnP256`, and pass it to `Account.fromConfig`.
 
 :::warning
 It is highly recommended to store the credential's public key in an external store for future use (ie. for future calls to `WebAuthnP256.getCredential`).
@@ -21,7 +25,8 @@ import { store } from './store'
 const credential = await WebAuthnP256.createCredential({ name: 'Example' })
 
 // 2. Instantiate account
-const account = Account.fromWebAuthnP256(credential)
+const owner = Account.fromWebAuthnP256(credential)
+const account = Account.fromConfig({ owners: [owner] })
 
 // 3. Store public key
 await store.set(credential.id, credential.publicKey)
@@ -32,11 +37,11 @@ console.log('Address:', account.address)
 
 ### Loading Credentials
 
-Get a credential from `WebAuthnP256.getCredential` and then instantiate an account with `Account.fromWebAuthnP256`.
+Get a credential from `WebAuthnP256.getCredential`, instantiate the owner with `Account.fromWebAuthnP256`, and pass it to `Account.fromConfig`.
 
 :::warning
 The `getPublicKey` function is required to fetch the public key paired with the credential from an external store. 
-The public key is required to derive the account's address.
+The public key identifies the owner, and with it the account's address.
 :::
 
 ```ts twoslash 
@@ -53,7 +58,8 @@ const credential = await WebAuthnP256.getCredential({
 })
 
 // 3. Instantiate account
-const account = Account.fromWebAuthnP256(credential)
+const owner = Account.fromWebAuthnP256(credential)
+const account = Account.fromConfig({ owners: [owner] })
 
 console.log('Address:', account.address)
 // @log: Address: 0x...

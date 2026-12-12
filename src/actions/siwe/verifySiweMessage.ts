@@ -12,27 +12,27 @@ import {
   validateSiweMessage,
 } from '../../utils/siwe/validateSiweMessage.js'
 import {
+  type BlockParameters,
   type VerifyHashErrorType,
-  type VerifyHashParameters,
   verifyHash,
 } from '../public/verifyHash.js'
 
 export type VerifySiweMessageParameters = Prettify<
-  Pick<VerifyHashParameters, 'blockNumber' | 'blockTag'> &
-    Pick<
-      ValidateSiweMessageParameters,
-      'address' | 'domain' | 'nonce' | 'scheme' | 'time'
-    > & {
-      /**
-       * EIP-4361 formatted message.
-       */
-      message: string
-      /**
-       * Signature to check against.
-       */
-      signature: Hex
-    }
->
+  Pick<
+    ValidateSiweMessageParameters,
+    'address' | 'chainId' | 'domain' | 'nonce' | 'scheme' | 'time'
+  > & {
+    /**
+     * EIP-4361 formatted message.
+     */
+    message: string
+    /**
+     * Signature to check against.
+     */
+    signature: Hex
+  }
+> &
+  BlockParameters
 
 export type VerifySiweMessageReturnType = boolean
 
@@ -58,6 +58,7 @@ export async function verifySiweMessage<chain extends Chain | undefined>(
 ): Promise<VerifySiweMessageReturnType> {
   const {
     address,
+    chainId,
     domain,
     message,
     nonce,
@@ -72,6 +73,7 @@ export async function verifySiweMessage<chain extends Chain | undefined>(
 
   const isValid = validateSiweMessage({
     address,
+    chainId,
     domain,
     message: parsed,
     nonce,

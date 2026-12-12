@@ -9,6 +9,40 @@ const defaultTimeout = 10_000
 
 const chains = Object.values(allChains) as readonly allChains.Chain[]
 
+test('Tempo factory addresses', () => {
+  expect({
+    tempo: allChains.tempo.contracts,
+    tempoModerato: allChains.tempoModerato.contracts,
+  }).toMatchInlineSnapshot(`
+    {
+      "tempo": {
+        "earnFactory": {
+          "address": "0x1aBC0AF878fa97baad738A2549b354Ec175fb3Cb",
+        },
+        "erc4626EngineFactory": {
+          "address": "0x176859D2983ff25F095BF767F4F49dDd02a1Be62",
+        },
+        "multicall3": {
+          "address": "0xcA11bde05977b3631167028862bE2a173976CA11",
+          "blockCreated": 0,
+        },
+      },
+      "tempoModerato": {
+        "earnFactory": {
+          "address": "0x8A6ac99A223CCF08bfe45dc98e228038e3B1Be77",
+        },
+        "erc4626EngineFactory": {
+          "address": "0xFcc94b4bBCA392F94b12dabCe653599ADC3CcF18",
+        },
+        "multicall3": {
+          "address": "0xcA11bde05977b3631167028862bE2a173976CA11",
+          "blockCreated": 0,
+        },
+      },
+    }
+  `)
+})
+
 describe.each(chains)('$name', ({ name, ...chain }) => {
   const rpcUrls = chain.rpcUrls
   const blockExplorer = chain.blockExplorers?.default

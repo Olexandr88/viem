@@ -201,11 +201,23 @@ export {
   getProof,
 } from './public/getProof.js'
 export {
+  type GetRawTransactionErrorType,
+  type GetRawTransactionParameters,
+  type GetRawTransactionReturnType,
+  getRawTransaction,
+} from './public/getRawTransaction.js'
+export {
   type GetStorageAtErrorType,
   type GetStorageAtParameters,
   type GetStorageAtReturnType,
   getStorageAt,
 } from './public/getStorageAt.js'
+export {
+  type GetStorageValuesErrorType,
+  type GetStorageValuesParameters,
+  type GetStorageValuesReturnType,
+  getStorageValues,
+} from './public/getStorageValues.js'
 export {
   type GetTransactionErrorType,
   type GetTransactionParameters,
@@ -230,6 +242,12 @@ export {
   type GetTransactionReceiptReturnType,
   getTransactionReceipt,
 } from './public/getTransactionReceipt.js'
+export {
+  type IterateLogsErrorType,
+  type IterateLogsParameters,
+  type IterateLogsReturnType,
+  iterateLogs,
+} from './public/iterateLogs.js'
 export {
   type MulticallErrorType,
   type MulticallParameters,
@@ -301,6 +319,15 @@ export {
   waitForTransactionReceipt,
 } from './public/waitForTransactionReceipt.js'
 export {
+  type BlockHeader,
+  type OnBlockHeader,
+  type OnBlockHeaderParameter,
+  type WatchBlockHeadersErrorType,
+  type WatchBlockHeadersParameters,
+  type WatchBlockHeadersReturnType,
+  watchBlockHeaders,
+} from './public/watchBlockHeaders.js'
+export {
   type OnBlockNumberFn,
   type OnBlockNumberParameter,
   type WatchBlockNumberErrorType,
@@ -338,6 +365,20 @@ export {
   watchPendingTransactions,
 } from './public/watchPendingTransactions.js'
 export {
+  type AddBalanceErrorType,
+  type AddBalanceParameters,
+  addBalance,
+} from './test/addBalance.js'
+export {
+  type DealErc20ErrorType,
+  type DealErc20Parameters,
+  dealErc20,
+} from './test/dealErc20.js'
+export {
+  type DropAllTransactionsErrorType,
+  dropAllTransactions,
+} from './test/dropAllTransactions.js'
+export {
   type DropTransactionParameters,
   dropTransaction,
 } from './test/dropTransaction.js'
@@ -351,6 +392,16 @@ export {
   type GetAutomineReturnType,
   getAutomine,
 } from './test/getAutomine.js'
+export {
+  type GetIntervalMiningErrorType,
+  type GetIntervalMiningReturnType,
+  getIntervalMining,
+} from './test/getIntervalMining.js'
+export {
+  type GetMetadataErrorType,
+  type GetMetadataReturnType,
+  getMetadata,
+} from './test/getMetadata.js'
 export {
   type GetTxpoolContentErrorType,
   type GetTxpoolContentReturnType,
@@ -392,6 +443,16 @@ export {
   removeBlockTimestampInterval,
 } from './test/removeBlockTimestampInterval.js'
 export {
+  type RemovePoolTransactionsErrorType,
+  type RemovePoolTransactionsParameters,
+  removePoolTransactions,
+} from './test/removePoolTransactions.js'
+export {
+  type ReorgErrorType,
+  type ReorgParameters,
+  reorg,
+} from './test/reorg.js'
+export {
   type ResetErrorType,
   type ResetParameters,
   reset,
@@ -402,11 +463,20 @@ export {
   revert,
 } from './test/revert.js'
 export {
+  type RollbackErrorType,
+  type RollbackParameters,
+  rollback,
+} from './test/rollback.js'
+export {
   type SendUnsignedTransactionErrorType,
   type SendUnsignedTransactionParameters,
   type SendUnsignedTransactionReturnType,
   sendUnsignedTransaction,
 } from './test/sendUnsignedTransaction.js'
+export {
+  type SetAutoImpersonateErrorType,
+  setAutoImpersonate,
+} from './test/setAutoImpersonate.js'
 export { type SetAutomineErrorType, setAutomine } from './test/setAutomine.js'
 export {
   type SetBalanceErrorType,
@@ -424,6 +494,11 @@ export {
   setBlockTimestampInterval,
 } from './test/setBlockTimestampInterval.js'
 export {
+  type SetChainIdErrorType,
+  type SetChainIdParameters,
+  setChainId,
+} from './test/setChainId.js'
+export {
   type SetCodeErrorType,
   type SetCodeParameters,
   setCode,
@@ -433,6 +508,11 @@ export {
   type SetCoinbaseParameters,
   setCoinbase,
 } from './test/setCoinbase.js'
+export {
+  type SetErc20AllowanceErrorType,
+  type SetErc20AllowanceParameters,
+  setErc20Allowance,
+} from './test/setErc20Allowance.js'
 export {
   type SetIntervalMiningErrorType,
   type SetIntervalMiningParameters,
@@ -468,12 +548,18 @@ export {
   type SetStorageAtParameters,
   setStorageAt,
 } from './test/setStorageAt.js'
+export {
+  type SetTimeErrorType,
+  type SetTimeParameters,
+  setTime,
+} from './test/setTime.js'
 export { type SnapshotErrorType, snapshot } from './test/snapshot.js'
 export {
   type StopImpersonatingAccountErrorType,
   type StopImpersonatingAccountParameters,
   stopImpersonatingAccount,
 } from './test/stopImpersonatingAccount.js'
+export * as token from './token/index.js'
 export {
   type AddChainErrorType,
   type AddChainParameters,

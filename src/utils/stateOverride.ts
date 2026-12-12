@@ -29,7 +29,8 @@ type SerializeStateMappingErrorType = InvalidBytesLengthErrorType
 export function serializeStateMapping(
   stateMapping: SerializeStateMappingParameters,
 ): RpcStateMapping | undefined {
-  if (!stateMapping || stateMapping.length === 0) return undefined
+  // An empty mapping is kept: an empty `state` clears the account storage.
+  if (!stateMapping) return undefined
   return stateMapping.reduce((acc, { slot, value }) => {
     if (slot.length !== 66)
       throw new InvalidBytesLengthError({
@@ -90,11 +91,13 @@ export function serializeStateOverride(
 ): RpcStateOverride | undefined {
   if (!parameters) return undefined
   const rpcStateOverride: RpcStateOverride = {}
+  const addresses = new Set<string>()
   for (const { address, ...accountState } of parameters) {
     if (!isAddress(address, { strict: false }))
       throw new InvalidAddressError({ address })
-    if (rpcStateOverride[address])
-      throw new AccountStateConflictError({ address: address })
+    const key = address.toLowerCase()
+    if (addresses.has(key)) throw new AccountStateConflictError({ address })
+    addresses.add(key)
     rpcStateOverride[address] = serializeAccountStateOverride(accountState)
   }
   return rpcStateOverride

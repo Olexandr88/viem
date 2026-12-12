@@ -1,7 +1,8 @@
+import { AccountConfig, SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo'
+import { prepareTransactionRequest, signTransaction } from 'viem/actions'
+import { Transaction } from 'viem/tempo'
 import { describe, expect, test } from 'vitest'
 import { accounts, feeToken, getClient } from '~test/tempo/config.js'
-import { prepareTransactionRequest, signTransaction } from '../actions/index.js'
-import * as Transaction from './Transaction.js'
 
 const client = getClient({
   account: accounts.at(0)!,
@@ -22,6 +23,10 @@ describe('getType', () => {
 
   test('behavior: keyAuthorization', () => {
     expect(Transaction.getType({ keyAuthorization: {} })).toBe('tempo')
+  })
+
+  test('behavior: accountSimulation', () => {
+    expect(Transaction.getType({ accountSimulation: {} })).toBe('tempo')
   })
 
   test('behavior: nonceKey', () => {
@@ -293,22 +298,162 @@ describe('serialize', () => {
     expect(serialized.startsWith('0x76')).toBe(true)
   })
 
-  test('behavior: throws when feePayer object but no from and non-secp256k1 sig', async () => {
-    await expect(
-      Transaction.serialize(
-        {
-          chainId: 1,
-          calls: [{ to: '0x0000000000000000000000000000000000000000' }],
-          feePayer: accounts.at(1)!,
+  test('behavior: feePayer object derives sender from p256 signature', async () => {
+    const serialized = await Transaction.serialize(
+      {
+        chainId: 1,
+        calls: [{ to: '0x0000000000000000000000000000000000000000' }],
+        feePayer: accounts.at(1)!,
+      },
+      {
+        type: 'p256',
+        signature: { r: 1n, s: 1n },
+        publicKey: { x: 1n, y: 1n, prefix: 4 },
+        prehash: true,
+      },
+    )
+
+    expect(serialized.startsWith('0x76')).toBe(true)
+  })
+
+  test('behavior: explicit nonce key preserves account config', async () => {
+    const owners = [accounts[1], accounts[2]] as const
+    const accountConfig = AccountConfig.from({
+      threshold: 2,
+      owners: owners.map((owner) => ({ owner: owner.address, weight: 1 })),
+    })
+    const configurableAddress = AccountConfig.getAddress(accountConfig)
+    const transaction = {
+      calls: [{ to: '0x0000000000000000000000000000000000000000' }],
+      chainId: 1,
+      from: configurableAddress,
+      accountSimulation: {
+        approvals: owners.map((owner) => ({
+          owner: owner.address,
+        })),
+        config: accountConfig,
+      },
+      nonce: 0,
+      nonceKey: 1n,
+    } as const
+    const signatures = await Promise.all(
+      owners.map((owner) => owner.signTransaction(transaction)),
+    )
+
+    const serialized = await Transaction.serialize({
+      ...transaction,
+      signatures,
+    })
+    const { signature } = Transaction.deserialize(serialized as `0x76${string}`)
+    expect(signature?.type).toBe('configurable')
+    if (signature?.type !== 'configurable') throw new Error('unreachable')
+    const {
+      account: signatureAccount,
+      signatures: approvals,
+      ...rest
+    } = signature
+    expect(signatureAccount).toBeDefined()
+    expect(approvals).toHaveLength(2)
+    expect(rest).toMatchInlineSnapshot(`
+      {
+        "config": {
+          "owners": [
+            {
+              "owner": "0x8c8d35429f74ec245f8ef2f4fd1e551cff97d650",
+              "weight": 1,
+            },
+            {
+              "owner": "0x98e503f35d0a019cb0a251ad243a4ccfcf371f46",
+              "weight": 1,
+            },
+          ],
+          "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "threshold": 2,
+          "version": 0n,
         },
-        {
-          type: 'p256',
-          signature: { r: 1n, s: 1n },
-          publicKey: { x: 1n, y: 1n, prefix: 4 },
-          prehash: true,
-        },
-      ),
-    ).rejects.toThrow('Unable to extract sender from transaction or signature.')
+        "type": "configurable",
+      }
+    `)
+  })
+
+  test('behavior: signs owner approvals with config version', async () => {
+    const owner = accounts[1]!
+    const initialConfig = AccountConfig.from({
+      threshold: 1,
+      owners: [{ owner: owner.address, weight: 1 }],
+    })
+    const account = AccountConfig.getAddress(initialConfig)
+    const accountConfig = AccountConfig.from({
+      ...initialConfig,
+      version: 2n,
+    })
+    const transaction = {
+      calls: [{ to: '0x0000000000000000000000000000000000000000' }],
+      chainId: 1,
+      from: account,
+      accountSimulation: {
+        approvals: [{ owner: owner.address }],
+        config: accountConfig,
+      },
+      nonce: 1,
+    } as const
+
+    const approval = SignatureEnvelope.from(
+      await owner.signTransaction(transaction),
+    )
+    const payload = TxEnvelopeTempo.getSignPayload(
+      TxEnvelopeTempo.from({
+        calls: transaction.calls,
+        chainId: transaction.chainId,
+        nonce: BigInt(transaction.nonce),
+      }),
+    )
+    const digest = AccountConfig.getSignPayload({
+      account,
+      config: accountConfig,
+      payload,
+    })
+
+    expect(
+      SignatureEnvelope.extractAddress({
+        payload: digest,
+        signature: approval,
+      }),
+    ).toBe(owner.address.toLowerCase())
+  })
+
+  test('behavior: serializes Tempo transaction with viem SignedAuthorization', async () => {
+    const signer = accounts.at(1)!
+    const contractAddress =
+      '0x0000000000000000000000000000000000000001' as const
+    const authorization = await signer.signAuthorization({
+      address: contractAddress,
+      chainId: 1,
+      nonce: 7,
+    })
+
+    const serialized = await Transaction.serialize({
+      authorizationList: [authorization],
+      calls: [{ to: '0x0000000000000000000000000000000000000000' }],
+      chainId: 1,
+      maxFeePerGas: 1_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+      nonce: 0,
+      type: 'tempo',
+    })
+    const deserialized = Transaction.deserialize(serialized as `0x76${string}`)
+    expect(deserialized.authorizationList).toEqual([
+      {
+        address: contractAddress,
+        chainId: 1,
+        nonce: 7n,
+        signature: SignatureEnvelope.from({
+          r: BigInt(authorization.r),
+          s: BigInt(authorization.s),
+          yParity: authorization.yParity!,
+        }),
+      },
+    ])
   })
 })
 

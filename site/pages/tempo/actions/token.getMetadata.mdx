@@ -56,8 +56,11 @@ type ReturnType = {
 
 ### token
 
-- **Type:** `Address | bigint`
+- **Type:** `string`
 
-Address or ID of the TIP-20 token.
+Token to operate on: a [chain-declared](/tokens/list#token-lookup) token name (resolving
+its `address` and metadata), a TIP-20 token id, or a token address. Metadata
+declared on the chain's `tokens` config is used when present; otherwise it is read
+from the contract.
 
 <ReadParameters />

@@ -14,24 +14,19 @@ import { client } from './viem.config'
 
 const result = await Actions.wallet.deposit(client, {
   amount: '1.5',
-  token: 'pathUsd',
+  token: 'pathusd',
 })
 ```
 
 ```ts twoslash [viem.config.ts] filename="viem.config.ts"
 import { Provider } from 'accounts'
-import { createClient, custom, publicActions, walletActions } from 'viem'
-import { Chain, tempoActions } from 'viem/tempo'
+import { createClient, custom } from 'viem/tempo'
 
 const provider = Provider.create()
 
 export const client = createClient({
-  chain: Chain.mainnet,
   transport: custom(provider),
 })
-  .extend(publicActions)
-  .extend(walletActions)
-  .extend(tempoActions())
 ```
 
 :::
@@ -79,4 +74,4 @@ Human-readable account display name.
 
 - **Type:** `Address | string`
 
-Token contract address or supported deposit token symbol to pre-fill. Omit to let the user choose.
+Token address or supported deposit token symbol to pre-fill. Omit to let the user choose.

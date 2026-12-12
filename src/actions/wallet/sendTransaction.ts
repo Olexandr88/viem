@@ -47,6 +47,7 @@ import {
 } from '../../utils/formatters/transactionRequest.js'
 import { getAction } from '../../utils/getAction.js'
 import { LruMap } from '../../utils/lru.js'
+import type { NonceManager } from '../../utils/nonceManager.js'
 import {
   type AssertRequestErrorType,
   type AssertRequestParameters,
@@ -190,7 +191,15 @@ export async function sendTransaction<
       docsPath: '/docs/actions/wallet/sendTransaction',
     })
   const account = account_ ? parseAccount(account_) : null
-  let nonceManagerParameters: { address: Address; chainId: number } | undefined
+  const calldata = dataSuffix
+    ? concat([
+        data ?? '0x',
+        dataSuffix.length % 2 ? `0x0${dataSuffix.slice(2)}` : dataSuffix,
+      ])
+    : data
+  let nonceManagerParameters:
+    | { address: Address; chainId: number; nonce?: number | undefined }
+    | undefined
 
   try {
     assertRequest(parameters as AssertRequestParameters)
@@ -203,8 +212,13 @@ export async function sendTransaction<
       if (parameters.to === null) return undefined
 
       // If no `to` exists, and we are sending a EIP-7702 transaction, use the
-      // address of the first authorization in the list.
-      if (authorizationList && authorizationList.length > 0)
+      // address of the first authorization in the list. Tempo authorizations
+      // carry a nested `signature` and go with `calls`, so they infer nothing.
+      if (
+        authorizationList &&
+        authorizationList.length > 0 &&
+        !('signature' in authorizationList[0]!)
+      )
         return await recoverAuthorizationAddress({
           authorization: authorizationList[0],
         }).catch(() => {
@@ -240,7 +254,7 @@ export async function sendTransaction<
           authorizationList,
           blobs,
           chainId,
-          data: dataSuffix ? concat([data ?? '0x', dataSuffix]) : data,
+          data: calldata,
           gas,
           gasPrice,
           maxFeePerBlobGas,
@@ -310,15 +324,33 @@ export async function sendTransaction<
     }
 
     if (account?.type === 'local') {
-      if (account.nonceManager && typeof nonce === 'undefined') {
-        const requestChainId = (rest as unknown as { chainId?: number }).chainId
-        const chainId = await (async () => {
-          if (typeof requestChainId === 'number') return requestChainId
-          if (chain) return chain.id
-          return getAction(client, getChainId, 'getChainId')({})
-        })()
-        nonceManagerParameters = { address: account.address, chainId }
-      }
+      const nonceManager = ((): NonceManager | undefined => {
+        if (!account.nonceManager || typeof nonce !== 'undefined')
+          return account.nonceManager
+        const nonceManager = account.nonceManager
+        return {
+          async consume(parameters) {
+            nonceManagerParameters = {
+              address: parameters.address,
+              chainId: parameters.chainId,
+            }
+            const nonce = await nonceManager.consume(parameters)
+            // Pass the consumed nonce to `reset` so the manager can tell
+            // which `consume` a failed send follows.
+            nonceManagerParameters = { ...nonceManagerParameters, nonce }
+            return nonce
+          },
+          get(parameters) {
+            return nonceManager.get(parameters)
+          },
+          increment(parameters) {
+            return nonceManager.increment(parameters)
+          },
+          reset(parameters) {
+            return nonceManager.reset(parameters)
+          },
+        }
+      })()
 
       // Prepare the request for signing (assign appropriate fees, etc.)
       const request = await getAction(
@@ -331,14 +363,14 @@ export async function sendTransaction<
         authorizationList,
         blobs,
         chain,
-        data: dataSuffix ? concat([data ?? '0x', dataSuffix]) : data,
+        data: calldata,
         gas,
         gasPrice,
         maxFeePerBlobGas,
         maxFeePerGas,
         maxPriorityFeePerGas,
         nonce,
-        nonceManager: account.nonceManager,
+        nonceManager,
         parameters: [...defaultParameters, 'sidecars'],
         type,
         value,
@@ -347,12 +379,20 @@ export async function sendTransaction<
       } as any)
 
       const serializer = chain?.serializers?.transaction
-      const serializedTransaction = (await account.signTransaction(
+      const signedTransaction = (await account.signTransaction(
         request as never,
         {
           serializer,
         },
       )) as Hash
+      const transactionEnvelope = (chain ?? client.chain)?.serializers
+        ?.transactionEnvelope
+      const serializedTransaction = transactionEnvelope
+        ? await transactionEnvelope({
+            serializedTransaction: signedTransaction,
+            transaction: request as never,
+          })
+        : signedTransaction
       return await getAction(
         client,
         sendRawTransaction,

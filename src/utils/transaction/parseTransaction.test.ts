@@ -139,18 +139,150 @@ describe('eip7702', () => {
     })
   })
 
+  test('zero fees', () => {
+    const serialized = `0x04${toRlp([
+      toHex(1), // chainId
+      '0x', // nonce
+      '0x', // maxPriorityFeePerGas
+      '0x', // maxFeePerGas
+      toHex(1), // gas
+      '0x0000000000000000000000000000000000000000', // to
+      '0x', // value
+      '0x', // data
+      [], // accessList
+      [], // authorizationList
+    ]).slice(2)}` as const
+    expect(parseTransaction(serialized)).toMatchInlineSnapshot(`
+      {
+        "chainId": 1,
+        "gas": 1n,
+        "nonce": 0,
+        "to": "0x0000000000000000000000000000000000000000",
+        "type": "eip7702",
+      }
+    `)
+  })
+
+  test('behavior: authorization yParity above 1', () => {
+    // Mainnet transaction 0xaec8420968abd74e70ef5b3099d6ba7baa3f069c4f718d7c4d729d591cffcb09,
+    // whose authorization holds a `y_parity` of 28.
+    const serialized =
+      '0x04f8c90102843b9aca0084408206be830186a094db35624115a810cf541988294a57766cd02acc828080c0f85cf85a8094c498cea4bfedbb8de856491bdd9967e677775f4f061ca044754b7f217808e21f1935cfa450380e17a3ab8f2c6996c0190d678f0c14a512a027a6b869798cbbbd8d538dbc95b9bb28783bf08f8ef88ad6bb82552d0b47b19180a0287d894b2ebb8a178a55810b242af186c73de663382358363d58b42628bbded3a0678f589cd41571248f24df7e60912d05f14c76471b859f4abd956c612bf175ee'
+    const transaction = parseTransaction(serialized)
+    expect(transaction.authorizationList).toMatchInlineSnapshot(`
+      [
+        {
+          "address": "0xc498cea4bfedbb8de856491bdd9967e677775f4f",
+          "chainId": 0,
+          "nonce": 6,
+          "r": "0x44754b7f217808e21f1935cfa450380e17a3ab8f2c6996c0190d678f0c14a512",
+          "s": "0x27a6b869798cbbbd8d538dbc95b9bb28783bf08f8ef88ad6bb82552d0b47b191",
+          "yParity": 28,
+        },
+      ]
+    `)
+    expect(serializeTransaction(transaction)).toBe(serialized)
+  })
+
+  test('behavior: authorization yParity of 255', () => {
+    const serialized = `0x04${toRlp([
+      toHex(1), // chainId
+      '0x', // nonce
+      '0x', // maxPriorityFeePerGas
+      '0x', // maxFeePerGas
+      '0x', // gas
+      '0x0000000000000000000000000000000000000000', // to
+      '0x', // value
+      '0x', // data
+      [], // accessList
+      [
+        [
+          toHex(1), // chainId
+          '0x0000000000000000000000000000000000000000', // address
+          '0x', // nonce
+          toHex(255), // yParity
+          toHex(69), // r
+          toHex(420), // s
+        ],
+      ], // authorizationList
+    ]).slice(2)}` as const
+    const transaction = parseTransaction(serialized)
+    expect(transaction.authorizationList).toMatchInlineSnapshot(`
+      [
+        {
+          "address": "0x0000000000000000000000000000000000000000",
+          "chainId": 1,
+          "nonce": 0,
+          "r": "0x0000000000000000000000000000000000000000000000000000000000000045",
+          "s": "0x00000000000000000000000000000000000000000000000000000000000001a4",
+          "yParity": 255,
+        },
+      ]
+    `)
+    expect(serializeTransaction(transaction)).toBe(serialized)
+  })
+
   describe('errors', () => {
+    test('empty destination', () => {
+      expect(() =>
+        parseTransaction(
+          `0x04${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            toHex(1), // maxFeePerGas
+            toHex(1), // gas
+            '0x', // to
+            '0x', // value
+            '0x', // data
+            [], // accessList
+            [], // authorizationList
+          ]).slice(2)}`,
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [InvalidAddressError: Address "0x" is invalid.
+
+        - Address must be a hex value of 20 bytes (40 hex characters).
+        - Address must match its checksum counterpart.
+
+        Version: viem@x.y.z]
+      `)
+    })
+
+    test('tip above zero fee cap', () => {
+      expect(() =>
+        parseTransaction(
+          `0x04${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            '0x', // maxFeePerGas
+            toHex(1), // gas
+            '0x0000000000000000000000000000000000000000', // to
+            '0x', // value
+            '0x', // data
+            [], // accessList
+            [], // authorizationList
+          ]).slice(2)}`,
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [TipAboveFeeCapError: The provided tip (\`maxPriorityFeePerGas\` = 0.000000001 gwei) cannot be higher than the fee cap (\`maxFeePerGas\` = 0 gwei).
+
+        Version: viem@x.y.z]
+      `)
+    })
+
     test('invalid access list (invalid address)', () => {
       expect(() =>
         parseTransaction(
           `0x04${toRlp([
             toHex(1), // chainId
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // maxPriorityFeePerGas
             toHex(1), // maxFeePerGas
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             [
               [
@@ -176,12 +308,12 @@ describe('eip7702', () => {
         parseTransaction(
           `0x04${toRlp([
             toHex(1), // chainId
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // maxPriorityFeePerGas
             toHex(1), // maxFeePerGas
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             [['0x123456', ['0x0']]], // accessList
             [], // authorizationList
@@ -197,6 +329,95 @@ describe('eip7702', () => {
       `)
     })
 
+    test('invalid authorization list yParity', () => {
+      expect(() =>
+        parseTransaction(
+          `0x04${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            toHex(1), // maxFeePerGas
+            toHex(1), // gas
+            '0x0000000000000000000000000000000000000000', // to
+            '0x', // value
+            '0x', // data
+            [], // accessList
+            [
+              [
+                toHex(1), // chainId
+                '0x0000000000000000000000000000000000000000', // address
+                '0x', // nonce
+                toHex(256), // yParity
+                toHex(69), // r
+                toHex(420), // s
+              ],
+            ], // authorizationList
+          ]).slice(2)}`,
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [InvalidYParityError: Invalid \`yParity\` value "256". Expected 0 or 1.
+
+        Version: viem@x.y.z]
+      `)
+    })
+
+    test('invalid authorization list entry', () => {
+      const parse = (entry: unknown) =>
+        parseTransaction(
+          `0x04${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            toHex(1), // maxFeePerGas
+            toHex(1), // gas
+            '0x0000000000000000000000000000000000000000', // to
+            '0x', // value
+            '0x', // data
+            [], // accessList
+            [entry as never], // authorizationList
+          ]).slice(2)}`,
+        )
+      const authorization = [
+        toHex(1), // chainId
+        '0x0000000000000000000000000000000000000000', // address
+        '0x', // nonce
+        '0x', // yParity
+        toHex(69), // r
+        toHex(420), // s
+      ]
+
+      // Five items.
+      expect(() =>
+        parse(authorization.slice(0, 5)),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [BaseError: Authorization list entry at index 0 is invalid. Expected a list of \`chainId\`, \`address\`, \`nonce\`, \`yParity\`, \`r\` and \`s\`.
+
+        Version: viem@x.y.z]
+      `)
+      // Seven items.
+      expect(() =>
+        parse([...authorization, '0x01']),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [BaseError: Authorization list entry at index 0 is invalid. Expected a list of \`chainId\`, \`address\`, \`nonce\`, \`yParity\`, \`r\` and \`s\`.
+
+        Version: viem@x.y.z]
+      `)
+      // A byte string instead of a list.
+      expect(() => parse('0x0102030405')).toThrowErrorMatchingInlineSnapshot(`
+        [BaseError: Authorization list entry at index 0 is invalid. Expected a list of \`chainId\`, \`address\`, \`nonce\`, \`yParity\`, \`r\` and \`s\`.
+
+        Version: viem@x.y.z]
+      `)
+      // A list in place of an item.
+      expect(() =>
+        parse([[], ...authorization.slice(1)]),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [BaseError: Authorization list entry at index 0 is invalid. Expected a list of \`chainId\`, \`address\`, \`nonce\`, \`yParity\`, \`r\` and \`s\`.
+
+        Version: viem@x.y.z]
+      `)
+    })
+
     test('invalid transaction (all missing)', () => {
       expect(() =>
         parseTransaction(`0x04${toRlp([]).slice(2)}`),
@@ -205,6 +426,31 @@ describe('eip7702', () => {
 
         Serialized Transaction: "0x04c0"
         Missing Attributes: chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gas, to, value, data, accessList, authorizationList
+
+        Version: viem@x.y.z]
+      `)
+    })
+
+    test('invalid yParity', () => {
+      expect(() =>
+        parseTransaction(
+          `0x02${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            toHex(1), // maxFeePerGas
+            toHex(1), // gas
+            '0x0000000000000000000000000000000000000000', // to
+            '0x', // value
+            '0x', // data
+            '0x', // accessList
+            toHex(2), // yParity
+            toHex(69), // r
+            toHex(420), // s
+          ]).slice(2)}`,
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [InvalidYParityError: Invalid \`yParity\` value "2". Expected 0 or 1.
 
         Version: viem@x.y.z]
       `)
@@ -370,18 +616,70 @@ describe('eip4844', () => {
     })
   })
 
+  test('zero fees', () => {
+    const serialized = `0x03${toRlp([
+      toHex(1), // chainId
+      '0x', // nonce
+      '0x', // maxPriorityFeePerGas
+      '0x', // maxFeePerGas
+      toHex(1), // gas
+      '0x0000000000000000000000000000000000000000', // to
+      '0x', // value
+      '0x', // data
+      [], // accessList
+      '0x', // maxFeePerBlobGas
+      baseEip4844.blobVersionedHashes, // blobVersionedHashes
+    ]).slice(2)}` as const
+    expect(parseTransaction(serialized)).toMatchInlineSnapshot(`
+      {
+        "blobVersionedHashes": [
+          "0x01adbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        ],
+        "chainId": 1,
+        "gas": 1n,
+        "nonce": 0,
+        "to": "0x0000000000000000000000000000000000000000",
+        "type": "eip4844",
+      }
+    `)
+  })
+
   describe('errors', () => {
+    test('tip above zero fee cap', () => {
+      expect(() =>
+        parseTransaction(
+          `0x03${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            '0x', // maxFeePerGas
+            toHex(1), // gas
+            '0x0000000000000000000000000000000000000000', // to
+            '0x', // value
+            '0x', // data
+            [], // accessList
+            '0x', // maxFeePerBlobGas
+            baseEip4844.blobVersionedHashes, // blobVersionedHashes
+          ]).slice(2)}`,
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [TipAboveFeeCapError: The provided tip (\`maxPriorityFeePerGas\` = 0.000000001 gwei) cannot be higher than the fee cap (\`maxFeePerGas\` = 0 gwei).
+
+        Version: viem@x.y.z]
+      `)
+    })
+
     test('invalid access list (invalid address)', () => {
       expect(() =>
         parseTransaction(
           `0x03${toRlp([
             toHex(1), // chainId
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // maxPriorityFeePerGas
             toHex(1), // maxFeePerGas
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             [
               [
@@ -408,12 +706,12 @@ describe('eip4844', () => {
         parseTransaction(
           `0x03${toRlp([
             toHex(1), // chainId
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // maxPriorityFeePerGas
             toHex(1), // maxFeePerGas
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             [['0x123456', ['0x0']]], // accessList
             '0x', // maxFeePerBlobGas,
@@ -564,12 +862,12 @@ describe('eip1559', () => {
     test('default', () => {
       const serialized = `0x02${toRlp([
         toHex(1), // chainId
-        toHex(0), // nonce
+        '0x', // nonce
         toHex(1), // maxPriorityFeePerGas
         toHex(1), // maxFeePerGas
         toHex(1), // gas
         '0x0000000000000000000000000000000000000000', // to
-        toHex(0), // value
+        '0x', // value
         '0x', // data
         '0x', // accessList
       ]).slice(2)}` as const
@@ -582,20 +880,63 @@ describe('eip1559', () => {
           "nonce": 0,
           "to": "0x0000000000000000000000000000000000000000",
           "type": "eip1559",
-          "value": 0n,
         }
+      `)
+    })
+
+    test('zero fees', () => {
+      const serialized = `0x02${toRlp([
+        toHex(1), // chainId
+        '0x', // nonce
+        '0x', // maxPriorityFeePerGas
+        '0x', // maxFeePerGas
+        toHex(1), // gas
+        '0x0000000000000000000000000000000000000000', // to
+        '0x', // value
+        '0x', // data
+        [], // accessList
+      ]).slice(2)}` as const
+      expect(parseTransaction(serialized)).toMatchInlineSnapshot(`
+        {
+          "chainId": 1,
+          "gas": 1n,
+          "nonce": 0,
+          "to": "0x0000000000000000000000000000000000000000",
+          "type": "eip1559",
+        }
+      `)
+    })
+
+    test('zero tip encoded as `0x00`', () => {
+      const serialized = `0x02${toRlp([
+        toHex(1), // chainId
+        '0x', // nonce
+        '0x00', // maxPriorityFeePerGas
+        '0x', // maxFeePerGas
+        toHex(1), // gas
+        '0x0000000000000000000000000000000000000000', // to
+        '0x', // value
+        '0x', // data
+        [], // accessList
+      ]).slice(2)}` as const
+      expect(() =>
+        parseTransaction(serialized),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [RlpNonCanonicalError: RLP payload is not canonically encoded: integer \`0x00\` has a leading zero byte.
+
+        Version: viem@x.y.z]
       `)
     })
 
     test('empty sig', () => {
       const serialized = `0x02${toRlp([
         toHex(1), // chainId
-        toHex(0), // nonce
+        '0x', // nonce
         toHex(1), // maxPriorityFeePerGas
         toHex(1), // maxFeePerGas
         toHex(1), // gas
         '0x0000000000000000000000000000000000000000', // to
-        toHex(0), // value
+        '0x', // value
         '0x', // data
         '0x', // accessList
         '0x', // r
@@ -614,7 +955,6 @@ describe('eip1559', () => {
           "to": "0x0000000000000000000000000000000000000000",
           "type": "eip1559",
           "v": 27n,
-          "value": 0n,
           "yParity": 0,
         }
       `)
@@ -623,12 +963,12 @@ describe('eip1559', () => {
     test('low sig coords', () => {
       const serialized = `0x02${toRlp([
         toHex(1), // chainId
-        toHex(0), // nonce
+        '0x', // nonce
         toHex(1), // maxPriorityFeePerGas
         toHex(1), // maxFeePerGas
         toHex(1), // gas
         '0x0000000000000000000000000000000000000000', // to
-        toHex(0), // value
+        '0x', // value
         '0x', // data
         '0x', // accessList
         '0x', // r
@@ -647,7 +987,6 @@ describe('eip1559', () => {
           "to": "0x0000000000000000000000000000000000000000",
           "type": "eip1559",
           "v": 27n,
-          "value": 0n,
           "yParity": 0,
         }
       `)
@@ -655,17 +994,39 @@ describe('eip1559', () => {
   })
 
   describe('errors', () => {
+    test('tip above zero fee cap', () => {
+      expect(() =>
+        parseTransaction(
+          `0x02${toRlp([
+            toHex(1), // chainId
+            '0x', // nonce
+            toHex(1), // maxPriorityFeePerGas
+            '0x', // maxFeePerGas
+            toHex(1), // gas
+            '0x0000000000000000000000000000000000000000', // to
+            '0x', // value
+            '0x', // data
+            [], // accessList
+          ]).slice(2)}`,
+        ),
+      ).toThrowErrorMatchingInlineSnapshot(`
+        [TipAboveFeeCapError: The provided tip (\`maxPriorityFeePerGas\` = 0.000000001 gwei) cannot be higher than the fee cap (\`maxFeePerGas\` = 0 gwei).
+
+        Version: viem@x.y.z]
+      `)
+    })
+
     test('invalid access list (invalid address)', () => {
       expect(() =>
         parseTransaction(
           `0x02${toRlp([
             toHex(1), // chainId
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // maxPriorityFeePerGas
             toHex(1), // maxFeePerGas
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             [
               [
@@ -690,12 +1051,12 @@ describe('eip1559', () => {
         parseTransaction(
           `0x02${toRlp([
             toHex(1), // chainId
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // maxPriorityFeePerGas
             toHex(1), // maxFeePerGas
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             [['0x123456', ['0x0']]], // accessList
           ]).slice(2)}`,
@@ -993,11 +1354,11 @@ describe('legacy', () => {
   describe('raw', () => {
     test('default', () => {
       const serialized = toRlp([
-        toHex(0), // nonce
+        '0x', // nonce
         toHex(1), // gasPrice
         toHex(1), // gas
         '0x0000000000000000000000000000000000000000', // to
-        toHex(0), // value
+        '0x', // value
         '0x', // data
       ])
       expect(parseTransaction(serialized)).toMatchInlineSnapshot(`
@@ -1007,18 +1368,17 @@ describe('legacy', () => {
           "nonce": 0,
           "to": "0x0000000000000000000000000000000000000000",
           "type": "legacy",
-          "value": 0n,
         }
       `)
     })
 
     test('empty sig', () => {
       const serialized = toRlp([
-        toHex(0), // nonce
+        '0x', // nonce
         toHex(1), // gasPrice
         toHex(1), // gas
         '0x0000000000000000000000000000000000000000', // to
-        toHex(0), // value
+        '0x', // value
         '0x', // data
         '0x', // v
         '0x', // r
@@ -1031,18 +1391,17 @@ describe('legacy', () => {
           "nonce": 0,
           "to": "0x0000000000000000000000000000000000000000",
           "type": "legacy",
-          "value": 0n,
         }
       `)
     })
 
     test('low sig coords', () => {
       const serialized = toRlp([
-        toHex(0), // nonce
+        '0x', // nonce
         toHex(1), // gasPrice
         toHex(1), // gas
         '0x0000000000000000000000000000000000000000', // to
-        toHex(0), // value
+        '0x', // value
         '0x', // data
         '0x1b', // v
         toHex(69), // r
@@ -1058,7 +1417,6 @@ describe('legacy', () => {
           "to": "0x0000000000000000000000000000000000000000",
           "type": "legacy",
           "v": 27n,
-          "value": 0n,
           "yParity": 0,
         }
       `)
@@ -1123,11 +1481,11 @@ describe('legacy', () => {
       expect(() =>
         parseTransaction(
           toRlp([
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // gasPrice
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             '0x', // v
             toHex(69), // r
@@ -1143,11 +1501,11 @@ describe('legacy', () => {
       expect(() =>
         parseTransaction(
           toRlp([
-            toHex(0), // nonce
+            '0x', // nonce
             toHex(1), // gasPrice
             toHex(1), // gas
             '0x0000000000000000000000000000000000000000', // to
-            toHex(0), // value
+            '0x', // value
             '0x', // data
             toHex(35), // v
             toHex(69), // r
@@ -1167,7 +1525,7 @@ describe('errors', () => {
   test('invalid transaction', () => {
     expect(() => parseTransaction('0x')).toThrowErrorMatchingInlineSnapshot(
       `
-      [InvalidSerializedTransactionType: Serialized transaction type "0x" is invalid.
+      [InvalidSerializedTransactionTypeError: Serialized transaction type "0x" is invalid.
 
       Version: viem@x.y.z]
     `,
@@ -1177,11 +1535,178 @@ describe('errors', () => {
   test('invalid transaction', () => {
     expect(() => parseTransaction('0x69')).toThrowErrorMatchingInlineSnapshot(
       `
-      [InvalidSerializedTransactionType: Serialized transaction type "0x69" is invalid.
+      [InvalidSerializedTransactionTypeError: Serialized transaction type "0x69" is invalid.
 
       Version: viem@x.y.z]
     `,
     )
+  })
+
+  test('non-canonical rlp', async () => {
+    const signature = await sign({
+      hash: keccak256(
+        serializeTransaction({ ...base, chainId: 1, maxFeePerGas: 2n }),
+      ),
+      privateKey: accounts[0].privateKey,
+    })
+    const serialized = serializeTransaction(
+      { ...base, chainId: 1, maxFeePerGas: 2n },
+      signature,
+    )
+    // Same list payload, with the `0xf8` length prefix widened to `0xf900`.
+    expect(serialized.slice(0, 6)).toBe('0x02f8')
+    const malleated = `0x02f900${serialized.slice(6)}` as const
+
+    expect(() =>
+      parseTransaction(malleated),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [RlpNonCanonicalError: RLP payload is not canonically encoded: length \`106\` does not use the shortest length prefix.
+
+      Version: viem@x.y.z]
+    `)
+  })
+
+  test('integer with a leading zero byte', () => {
+    expect(() =>
+      parseTransaction(
+        `0x02${toRlp([
+          toHex(1), // chainId
+          '0x0001', // nonce
+          '0x', // maxPriorityFeePerGas
+          toHex(1), // maxFeePerGas
+          toHex(21000), // gas
+          '0x0000000000000000000000000000000000000000', // to
+          '0x', // value
+          '0x', // data
+          [], // accessList
+        ]).slice(2)}`,
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [RlpNonCanonicalError: RLP payload is not canonically encoded: integer \`0x0001\` has a leading zero byte.
+
+      Version: viem@x.y.z]
+    `)
+  })
+
+  test('signature `s` with a leading zero byte', async () => {
+    const transaction = { ...base, chainId: 1, maxFeePerGas: 2n } as const
+    const signature = await sign({
+      hash: keccak256(serializeTransaction(transaction)),
+      privateKey: accounts[0].privateKey,
+    })
+    const [yParity, r, s] = toTransactionArray(
+      serializeTransaction(transaction, signature),
+    ).slice(-3) as [`0x${string}`, `0x${string}`, `0x${string}`]
+    const fields = toTransactionArray(
+      serializeTransaction(transaction),
+    ) as `0x${string}`[]
+    expect(() =>
+      parseTransaction(
+        `0x02${toRlp([...fields, yParity, r, `0x00${s.slice(2)}`]).slice(2)}`,
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [RlpNonCanonicalError: RLP payload is not canonically encoded: integer \`0x0073ecffa7089be9b450cc5a42aa75291f5ea4d2f5902876cc4c679e684f75bb4e\` has a leading zero byte.
+
+      Version: viem@x.y.z]
+    `)
+  })
+
+  test('authorization nonce with a leading zero byte', () => {
+    expect(() =>
+      parseTransaction(
+        `0x04${toRlp([
+          toHex(1), // chainId
+          '0x', // nonce
+          '0x', // maxPriorityFeePerGas
+          toHex(1), // maxFeePerGas
+          toHex(21000), // gas
+          '0x0000000000000000000000000000000000000000', // to
+          '0x', // value
+          '0x', // data
+          [], // accessList
+          [
+            [
+              toHex(1), // chainId
+              '0x0000000000000000000000000000000000000000', // address
+              '0x0001', // nonce
+              '0x', // yParity
+              toHex(69), // r
+              toHex(420), // s
+            ],
+          ], // authorizationList
+        ]).slice(2)}`,
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [RlpNonCanonicalError: RLP payload is not canonically encoded: integer \`0x0001\` has a leading zero byte.
+
+      Version: viem@x.y.z]
+    `)
+  })
+
+  test('legacy `v` with a leading zero byte', () => {
+    expect(() =>
+      parseTransaction(
+        toRlp([
+          '0x', // nonce
+          toHex(1), // gasPrice
+          toHex(21000), // gas
+          '0x0000000000000000000000000000000000000000', // to
+          '0x', // value
+          '0x', // data
+          '0x001b', // v
+          toHex(69), // r
+          toHex(420), // s
+        ]),
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [RlpNonCanonicalError: RLP payload is not canonically encoded: integer \`0x001b\` has a leading zero byte.
+
+      Version: viem@x.y.z]
+    `)
+  })
+
+  test('integer wider than 32 bytes', () => {
+    expect(() =>
+      parseTransaction(
+        `0x02${toRlp([
+          toHex(1), // chainId
+          '0x', // nonce
+          '0x', // maxPriorityFeePerGas
+          toHex(1), // maxFeePerGas
+          toHex(21000), // gas
+          '0x0000000000000000000000000000000000000000', // to
+          `0x01${'00'.repeat(32)}`, // value
+          '0x', // data
+          [], // accessList
+        ]).slice(2)}`,
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [IntegerOutOfRangeError: Number "115792089237316195423570985008687907853269984665640564039457584007913129639936" is not in safe 256-bit unsigned integer range (0 to 115792089237316195423570985008687907853269984665640564039457584007913129639935)
+
+      Version: viem@x.y.z]
+    `)
+  })
+
+  test('legacy `r` wider than 32 bytes', () => {
+    expect(() =>
+      parseTransaction(
+        toRlp([
+          '0x', // nonce
+          toHex(1), // gasPrice
+          toHex(21000), // gas
+          '0x0000000000000000000000000000000000000000', // to
+          '0x', // value
+          '0x', // data
+          toHex(27), // v
+          `0x01${'00'.repeat(32)}`, // r
+          toHex(420), // s
+        ]),
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [IntegerOutOfRangeError: Number "115792089237316195423570985008687907853269984665640564039457584007913129639936" is not in safe 256-bit unsigned integer range (0 to 115792089237316195423570985008687907853269984665640564039457584007913129639935)
+
+      Version: viem@x.y.z]
+    `)
   })
 })
 
@@ -1231,6 +1756,52 @@ test('parseAccessList', () => {
         ],
       },
     ]
+  `)
+})
+
+test('parseAccessList: entry with three items', () => {
+  expect(() =>
+    parseAccessList([['0x1234512345123451234512345123451234512345', [], '0x']]),
+  ).toThrowErrorMatchingInlineSnapshot(`
+    [BaseError: Access list entry at index 0 is invalid. Expected a list of an address and a list of storage keys.
+
+    Version: viem@x.y.z]
+  `)
+})
+
+test('parseTransaction: access list entry with three items', () => {
+  expect(() =>
+    parseTransaction(
+      `0x01${toRlp([
+        toHex(1), // chainId
+        '0x', // nonce
+        toHex(1), // gasPrice
+        toHex(21000), // gas
+        '0x0000000000000000000000000000000000000000', // to
+        '0x', // value
+        '0x', // data
+        [['0x0000000000000000000000000000000000000000', [], '0x01']], // accessList
+      ]).slice(2)}`,
+    ),
+  ).toThrowErrorMatchingInlineSnapshot(`
+    [BaseError: Access list entry at index 0 is invalid. Expected a list of an address and a list of storage keys.
+
+    Version: viem@x.y.z]
+  `)
+})
+
+test('parseAccessList: storage keys not a list', () => {
+  expect(() =>
+    parseAccessList([
+      [
+        '0x1234512345123451234512345123451234512345',
+        '0x0000000000000000000000000000000000000000000000000000000000000001',
+      ],
+    ]),
+  ).toThrowErrorMatchingInlineSnapshot(`
+    [BaseError: Access list entry at index 0 is invalid. Expected a list of an address and a list of storage keys.
+
+    Version: viem@x.y.z]
   `)
 })
 

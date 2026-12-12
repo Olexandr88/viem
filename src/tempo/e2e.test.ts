@@ -1,19 +1,22 @@
 import * as Http from 'node:http'
 import { setTimeout } from 'node:timers/promises'
 import { createRequestListener } from '@remix-run/node-fetch-server'
-import { RpcRequest, RpcResponse, Value, WebCryptoP256 } from 'ox'
-import { Period } from 'ox/tempo'
+import { Hex, RpcRequest, RpcResponse, Value, WebCryptoP256 } from 'ox'
+import { AuthorizationTempo, Period, SignatureEnvelope } from 'ox/tempo'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import {
+  fillTransaction,
   getTransaction,
+  getTransactionCount,
   prepareTransactionRequest,
   sendRawTransaction,
   sendTransaction,
   sendTransactionSync,
   signTransaction,
+  verifyHash,
   waitForTransactionReceipt,
 } from 'viem/actions'
-import { Account, Actions, Transaction } from 'viem/tempo'
+import { Account, Actions, SlhDsaShake128s, Transaction } from 'viem/tempo'
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest'
 import {
   accounts,
@@ -24,6 +27,7 @@ import {
   http,
   nodeEnv,
   setupFeeToken,
+  slhDsa,
 } from '~test/tempo/config.js'
 import * as Prool from '~test/tempo/prool.js'
 import { withFeePayer } from './Transport.js'
@@ -37,6 +41,32 @@ function feeTokenLimits(limit: bigint, period?: number) {
     { token: addresses.alphaUsd, limit, ...(period != null && { period }) },
   ]
 }
+
+describe.runIf(nodeEnv === 'testnet')('zone.encryptedDeposit.prepare', () => {
+  test('default', async () => {
+    const prepared = await Actions.zone.encryptedDeposit.prepare(client, {
+      amount: 1n,
+      memo: Hex.fromNumber(1n, { size: 32 }),
+      recipient: accounts[0].address,
+      sender: accounts[0].address,
+      tempoRefundRecipient: accounts[0].address,
+      token: addresses.pathUsd,
+      zoneId: 3,
+    })
+
+    expect(prepared.amount).toBe(1n)
+    expect(prepared.tempoRefundRecipient).toBe(accounts[0].address)
+    expect(prepared.chainId).toBe(chain.id)
+    expect(prepared.encrypted.ciphertext).toBeDefined()
+    expect(prepared.encrypted.ephemeralPubkeyX).toBeDefined()
+    expect(prepared.encrypted.nonce).toBeDefined()
+    expect(prepared.encrypted.tag).toBeDefined()
+    expect(prepared.keyIndex).toBeGreaterThanOrEqual(0n)
+    expect(prepared.portalAddress).toBeDefined()
+    expect(prepared.token).toBe(addresses.pathUsd)
+    expect(prepared.zoneId).toBe(3)
+  })
+})
 
 describe('sendTransaction', () => {
   test('default', async () => {
@@ -157,14 +187,11 @@ describe('sendTransaction', () => {
         ],
         "data": undefined,
         "feePayerSignature": undefined,
-        "maxFeePerBlobGas": undefined,
-        "to": null,
+        "operation": undefined,
         "type": "tempo",
         "typeHex": "0x76",
-        "v": undefined,
         "validAfter": null,
         "value": 0n,
-        "yParity": undefined,
       }
     `)
   })
@@ -232,14 +259,11 @@ describe('sendTransaction', () => {
         ],
         "data": undefined,
         "feePayerSignature": undefined,
-        "maxFeePerBlobGas": undefined,
-        "to": null,
+        "operation": undefined,
         "type": "tempo",
         "typeHex": "0x76",
-        "v": undefined,
         "validAfter": null,
         "value": 0n,
-        "yParity": undefined,
       }
     `)
   })
@@ -250,7 +274,7 @@ describe('sendTransaction', () => {
     const hash = await sendTransaction(client, {
       account,
       calls: [
-        Actions.token.create.call({
+        Actions.token.create.call(client, {
           admin: accounts[0].address,
           currency: 'USD',
           name: 'Test Token 3',
@@ -298,21 +322,55 @@ describe('sendTransaction', () => {
     expect(transactionIndex).toBeDefined()
     expect(validBefore).toBeNull()
     expect(transaction).toMatchInlineSnapshot(`
-        {
-          "accessList": [],
-          "authorizationList": [],
-          "data": undefined,
-          "feePayerSignature": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
-          "type": "tempo",
-          "typeHex": "0x76",
-          "v": undefined,
-          "validAfter": null,
-          "value": 0n,
-          "yParity": undefined,
-        }
-      `)
+      {
+        "accessList": [],
+        "authorizationList": [],
+        "data": undefined,
+        "feePayerSignature": undefined,
+        "operation": undefined,
+        "type": "tempo",
+        "typeHex": "0x76",
+        "validAfter": null,
+        "value": 0n,
+      }
+    `)
+  })
+
+  test('behavior: with a Tempo `authorizationList` and `calls`', async () => {
+    const authority = privateKeyToAccount(generatePrivateKey())
+    const authorization = await authority.signAuthorization({
+      address: '0x0000000000000000000000000000000000000001',
+      chainId: chain.id,
+      nonce: 0,
+    })
+
+    const receipt = await sendTransactionSync(client, {
+      account: accounts[0],
+      authorizationList: [
+        AuthorizationTempo.from(
+          {
+            address: authorization.address,
+            chainId: chain.id,
+            nonce: 0n,
+          },
+          {
+            signature: SignatureEnvelope.from({
+              r: BigInt(authorization.r),
+              s: BigInt(authorization.s),
+              yParity: authorization.yParity!,
+            }),
+          },
+        ),
+      ],
+      calls: [{ to: accounts[1].address }],
+      feeToken,
+    })
+
+    expect(receipt.status).toBe('success')
+    const { authorizationList } = await getTransaction(client, {
+      hash: receipt.transactionHash,
+    })
+    expect(authorizationList?.length).toBe(1)
   })
 
   test('behavior: with `feePayer`', async () => {
@@ -344,6 +402,7 @@ describe('sendTransaction', () => {
       nonceKey,
       signature,
       transactionIndex,
+      validAfter,
       validBefore,
       ...transaction
     } = await getTransaction(client, { hash })
@@ -362,6 +421,7 @@ describe('sendTransaction', () => {
     expect(nonceKey).toBeDefined()
     expect(signature).toBeDefined()
     expect(transactionIndex).toBeDefined()
+    expect(validAfter).toBeNull()
     expect(validBefore).toBeTypeOf('number')
     expect(transaction).toMatchInlineSnapshot(`
       {
@@ -375,14 +435,10 @@ describe('sendTransaction', () => {
           },
         ],
         "data": undefined,
-        "maxFeePerBlobGas": undefined,
-        "to": null,
+        "operation": undefined,
         "type": "tempo",
         "typeHex": "0x76",
-        "v": undefined,
-        "validAfter": null,
         "value": 0n,
-        "yParity": undefined,
       }
     `)
   })
@@ -511,14 +567,11 @@ describe('sendTransaction', () => {
           ],
           "data": undefined,
           "feePayerSignature": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
           "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -533,7 +586,7 @@ describe('sendTransaction', () => {
       const receipt = await sendTransactionSync(client, {
         account,
         calls: [
-          Actions.token.create.call({
+          Actions.token.create.call(client, {
             admin: account.address,
             currency: 'USD',
             name: 'Test Token 4',
@@ -589,14 +642,11 @@ describe('sendTransaction', () => {
           "authorizationList": [],
           "data": undefined,
           "feePayerSignature": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
           "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -633,6 +683,7 @@ describe('sendTransaction', () => {
         nonceKey,
         signature,
         transactionIndex,
+        validAfter,
         validBefore,
         ...transaction
       } = await getTransaction(client, { hash })
@@ -651,6 +702,7 @@ describe('sendTransaction', () => {
       expect(nonceKey).toBeDefined()
       expect(signature).toBeDefined()
       expect(transactionIndex).toBeDefined()
+      expect(validAfter).toBeNull()
       expect(validBefore).toBeTypeOf('number')
       expect(transaction).toMatchInlineSnapshot(`
         {
@@ -664,14 +716,10 @@ describe('sendTransaction', () => {
             },
           ],
           "data": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
-          "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -803,14 +851,11 @@ describe('sendTransaction', () => {
           ],
           "data": undefined,
           "feePayerSignature": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
           "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -824,7 +869,7 @@ describe('sendTransaction', () => {
       const receipt = await sendTransactionSync(client, {
         account,
         calls: [
-          Actions.token.create.call({
+          Actions.token.create.call(client, {
             admin: account.address,
             currency: 'USD',
             name: 'Test Token 5',
@@ -1009,14 +1054,11 @@ describe('sendTransaction', () => {
           ],
           "data": undefined,
           "feePayerSignature": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
           "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -1035,7 +1077,7 @@ describe('sendTransaction', () => {
       const receipt = await sendTransactionSync(client, {
         account,
         calls: [
-          Actions.token.create.call({
+          Actions.token.create.call(client, {
             admin: account.address,
             currency: 'USD',
             name: 'Test Token 6',
@@ -1091,14 +1133,11 @@ describe('sendTransaction', () => {
           "authorizationList": [],
           "data": undefined,
           "feePayerSignature": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
           "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -1139,6 +1178,7 @@ describe('sendTransaction', () => {
         nonceKey,
         signature,
         transactionIndex,
+        validAfter,
         validBefore,
         ...transaction
       } = await getTransaction(client, { hash })
@@ -1157,6 +1197,7 @@ describe('sendTransaction', () => {
       expect(nonceKey).toBeDefined()
       expect(signature).toBeDefined()
       expect(transactionIndex).toBeDefined()
+      expect(validAfter).toBeNull()
       expect(validBefore).toBeTypeOf('number')
       expect(transaction).toMatchInlineSnapshot(`
         {
@@ -1170,14 +1211,10 @@ describe('sendTransaction', () => {
             },
           ],
           "data": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
-          "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -1216,6 +1253,173 @@ describe('sendTransaction', () => {
         })
         expect(receipt).toBeDefined()
       }
+    })
+  })
+
+  describe.skipIf(!slhDsa)('slhDsa128', { timeout: 180_000 }, () => {
+    test('default', async () => {
+      const account = Account.fromSlhDsa128(SlhDsaShake128s.randomPrivateKey())
+      await setupFeeToken(client, { account })
+
+      const receipt = await sendTransactionSync(client, {
+        account,
+        to: '0x0000000000000000000000000000000000000000',
+      })
+
+      expect(receipt.status).toBe('success')
+      expect(receipt.from).toBe(account.address.toLowerCase())
+      const { signature } = await getTransaction(client, {
+        hash: receipt.transactionHash,
+      })
+      expect(signature?.type).toMatchInlineSnapshot(`"slhDsa128"`)
+    })
+
+    test('behavior: with access key', async () => {
+      const account = Account.fromSecp256k1(generatePrivateKey())
+      const accessKey = Account.fromSlhDsa128(
+        SlhDsaShake128s.randomPrivateKey(),
+        { access: account },
+      )
+      await setupFeeToken(client, { account })
+
+      const keyAuthorization = await Actions.accessKey.signAuthorization(
+        client,
+        { account, accessKey },
+      )
+
+      {
+        const receipt = await sendTransactionSync(client, {
+          account: accessKey,
+          keyAuthorization,
+        })
+        expect(receipt.status).toBe('success')
+      }
+
+      {
+        const { receipt } = await Actions.token.transferSync(client, {
+          account: accessKey,
+          amount: 100n,
+          token: feeToken,
+          to: '0x0000000000000000000000000000000000000001',
+        })
+        expect(receipt.status).toBe('success')
+        const { signature } = await getTransaction(client, {
+          hash: receipt.transactionHash,
+        })
+        expect(
+          signature?.type === 'keychain' && {
+            inner: signature.inner.type,
+            userAddress: signature.userAddress,
+            version: signature.version,
+          },
+        ).toEqual({
+          inner: 'slhDsa128',
+          userAddress: account.address.toLowerCase(),
+          version: 'v2',
+        })
+      }
+
+      const { keyType } = await Actions.accessKey.getMetadata(client, {
+        account: account.address,
+        accessKey: accessKey.accessKeyAddress,
+      })
+      expect(keyType).toMatchInlineSnapshot(`"slhDsa128"`)
+
+      const hash = Hex.random(32)
+      expect(
+        await verifyHash(client, {
+          address: account.address,
+          hash,
+          mode: 'allowAccessKey',
+          signature: await accessKey.sign({ hash }),
+        }),
+      ).toMatchInlineSnapshot(`true`)
+    })
+
+    test('behavior: with access key (authorize)', async () => {
+      const account = Account.fromSecp256k1(generatePrivateKey())
+      const accessKey = Account.fromSlhDsa128(
+        SlhDsaShake128s.randomPrivateKey(),
+        { access: account },
+      )
+      await setupFeeToken(client, { account })
+
+      await Actions.accessKey.authorizeSync(client, { account, accessKey })
+
+      const receipt = await sendTransactionSync(client, {
+        account: accessKey,
+        to: '0x0000000000000000000000000000000000000000',
+      })
+      expect(receipt.status).toBe('success')
+      expect(receipt.from).toBe(account.address.toLowerCase())
+    })
+
+    test('behavior: root grants an access key', async () => {
+      const account = Account.fromSlhDsa128(SlhDsaShake128s.randomPrivateKey())
+      const accessKey = Account.fromP256(generatePrivateKey(), {
+        access: account,
+      })
+      await setupFeeToken(client, { account })
+
+      const keyAuthorization = await Actions.accessKey.signAuthorization(
+        client,
+        { account, accessKey },
+      )
+      expect(keyAuthorization.signature.type).toMatchInlineSnapshot(
+        `"slhDsa128"`,
+      )
+
+      {
+        const receipt = await sendTransactionSync(client, {
+          account: accessKey,
+          keyAuthorization,
+        })
+        expect(receipt.status).toBe('success')
+      }
+
+      {
+        const receipt = await sendTransactionSync(client, {
+          account: accessKey,
+          to: '0x0000000000000000000000000000000000000000',
+        })
+        expect(receipt.status).toBe('success')
+        expect(receipt.from).toBe(account.address.toLowerCase())
+      }
+    })
+
+    test('behavior: configurable delegate with an slhDsa128 owner', async () => {
+      const account = Account.fromSecp256k1(generatePrivateKey())
+      const delegate = Account.fromConfig(
+        {
+          owners: [Account.fromSlhDsa128(SlhDsaShake128s.randomPrivateKey())],
+          threshold: 1,
+        },
+        { access: account },
+      )
+      await setupFeeToken(client, { account })
+
+      await Actions.accessKey.authorizeSync(client, {
+        account,
+        accessKey: delegate,
+      })
+
+      const receipt = await sendTransactionSync(client, {
+        account: delegate,
+        to: '0x0000000000000000000000000000000000000000',
+      })
+      expect(receipt.status).toBe('success')
+      const { signature } = await getTransaction(client, {
+        hash: receipt.transactionHash,
+      })
+      expect(
+        signature?.type === 'keychain' &&
+          signature.inner.type === 'configurable' &&
+          signature.inner.signatures.map((approval) => approval.type),
+      ).toMatchInlineSnapshot(`
+        [
+          "slhDsa128",
+        ]
+      `)
     })
   })
 
@@ -1352,6 +1556,7 @@ describe('signTransaction', () => {
       nonceKey,
       signature,
       transactionIndex,
+      validAfter,
       validBefore,
       ...transaction2
     } = await getTransaction(client, { hash })
@@ -1370,6 +1575,7 @@ describe('signTransaction', () => {
     expect(nonceKey).toBeDefined()
     expect(signature).toBeDefined()
     expect(transactionIndex).toBeDefined()
+    expect(validAfter).toBeNull()
     expect(validBefore).toBeTypeOf('number')
     expect(transaction2).toMatchInlineSnapshot(`
       {
@@ -1383,16 +1589,32 @@ describe('signTransaction', () => {
           },
         ],
         "data": undefined,
-        "maxFeePerBlobGas": undefined,
-        "to": null,
+        "operation": undefined,
         "type": "tempo",
         "typeHex": "0x76",
-        "v": undefined,
-        "validAfter": null,
         "value": 0n,
-        "yParity": undefined,
       }
     `)
+  })
+})
+
+describe('fillTransaction', () => {
+  test('behavior: requested nonce stays a bigint', async () => {
+    const account = accounts[0]
+    const nonce = await getTransactionCount(client, {
+      address: account.address,
+      blockTag: 'pending',
+    })
+
+    const { transaction } = await fillTransaction(client, {
+      account: account.address,
+      calls: [{ to: '0xcafebabecafebabecafebabecafebabecafebabe' }],
+      nonce,
+    })
+
+    expect(transaction.type).toBe('tempo')
+    expect(transaction.feePayerSignature).toBeUndefined()
+    expect(transaction.nonce).toBe(BigInt(nonce))
   })
 })
 
@@ -1527,6 +1749,7 @@ describe('relay', () => {
         nonceKey,
         signature,
         transactionIndex,
+        validAfter,
         validBefore,
         ...transaction
       } = await getTransaction(client, { hash: receipt.transactionHash })
@@ -1546,20 +1769,17 @@ describe('relay', () => {
       expect(nonceKey).toBeDefined()
       expect(signature).toBeDefined()
       expect(transactionIndex).toBeDefined()
+      expect(validAfter).toBeNull()
       expect(validBefore).toBeTypeOf('number')
       expect(transaction).toMatchInlineSnapshot(`
         {
           "accessList": [],
           "authorizationList": [],
           "data": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
-          "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -1588,6 +1808,31 @@ describe('relay', () => {
         }),
       ])
 
+      expect(receipts.every((receipt) => receipt.status === 'success')).toBe(
+        true,
+      )
+    })
+
+    test('behavior: identical sponsored transactions', async () => {
+      const account = privateKeyToAccount(
+        // unfunded PK
+        '0xecc3fe55647412647e5c6b657c496803b08ef956f927b7a821da298cfbdd9666',
+      )
+      const hashes = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          sendTransaction(client, {
+            account,
+            feePayer: true,
+            to: '0x0000000000000000000000000000000000000000',
+          }),
+        ),
+      )
+
+      expect(new Set(hashes).size).toBe(hashes.length)
+
+      const receipts = await Promise.all(
+        hashes.map((hash) => waitForTransactionReceipt(client, { hash })),
+      )
       expect(receipts.every((receipt) => receipt.status === 'success')).toBe(
         true,
       )
@@ -1650,6 +1895,7 @@ describe('relay', () => {
         nonceKey,
         signature,
         transactionIndex,
+        validAfter,
         validBefore,
         ...transaction
       } = await getTransaction(client, { hash: receipt.transactionHash })
@@ -1669,20 +1915,17 @@ describe('relay', () => {
       expect(nonceKey).toBeDefined()
       expect(signature).toBeDefined()
       expect(transactionIndex).toBeDefined()
+      expect(validAfter).toBeNull()
       expect(validBefore).toBeTypeOf('number')
       expect(transaction).toMatchInlineSnapshot(`
         {
           "accessList": [],
           "authorizationList": [],
           "data": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
-          "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -1746,6 +1989,7 @@ describe('relay', () => {
         nonceKey,
         signature,
         transactionIndex,
+        validAfter,
         validBefore,
         ...transaction
       } = await getTransaction(client, { hash: receipt.transactionHash })
@@ -1765,20 +2009,17 @@ describe('relay', () => {
       expect(nonceKey).toBeDefined()
       expect(signature).toBeDefined()
       expect(transactionIndex).toBeDefined()
+      expect(validAfter).toBeNull()
       expect(validBefore).toBeTypeOf('number')
       expect(transaction).toMatchInlineSnapshot(`
         {
           "accessList": [],
           "authorizationList": [],
           "data": undefined,
-          "maxFeePerBlobGas": undefined,
-          "to": null,
+          "operation": undefined,
           "type": "tempo",
           "typeHex": "0x76",
-          "v": undefined,
-          "validAfter": null,
           "value": 0n,
-          "yParity": undefined,
         }
       `)
     })
@@ -1871,7 +2112,7 @@ describe.skipIf(nodeEnv === 'testnet')(
         Actions.token.transferSync(client, {
           account: accessKey,
           keyAuthorization,
-          amount: Value.from('10', 6),
+          amount: { decimals: 6, formatted: '10' },
           token: feeToken,
           to: '0x0000000000000000000000000000000000000001',
         }),
@@ -1903,7 +2144,7 @@ describe.skipIf(nodeEnv === 'testnet')(
             account: accessKey,
             feeToken,
             keyAuthorization,
-            amount: Value.from('4', 6),
+            amount: { decimals: 6, formatted: '4' },
             token: feeToken,
             to: '0x0000000000000000000000000000000000000001',
           })
@@ -1915,7 +2156,7 @@ describe.skipIf(nodeEnv === 'testnet')(
           Actions.token.transferSync(client, {
             account: accessKey,
             feeToken,
-            amount: Value.from('4', 6),
+            amount: { decimals: 6, formatted: '4' },
             token: feeToken,
             to: '0x0000000000000000000000000000000000000001',
           }),
@@ -1929,7 +2170,7 @@ describe.skipIf(nodeEnv === 'testnet')(
           const { receipt } = await Actions.token.transferSync(client, {
             account: accessKey,
             feeToken,
-            amount: Value.from('4', 6),
+            amount: { decimals: 6, formatted: '4' },
             token: feeToken,
             to: '0x0000000000000000000000000000000000000001',
           })
